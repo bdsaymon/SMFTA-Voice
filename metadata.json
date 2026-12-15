@@ -1,0 +1,8 @@
+{
+  "name": "SMFTA Voice",
+  "description": "Personal Bangla, Banglish, and English Android voice assistant with local device control, streaming OpenAI-compatible AI chat, Floating HUD, and Accessibility automation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

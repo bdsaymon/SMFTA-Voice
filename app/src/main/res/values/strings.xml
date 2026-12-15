@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">SMFTA Voice</string>
+    <string name="accessibility_service_label">SMFTA Voice Control</string>
+    <string name="accessibility_service_description">Voice command দিয়ে Back, Home, Recents, Notifications, visible text click, safe type ও scroll চালাতে ব্যবহৃত হয়। Password বা OTP field-এ কখনো কাজ করে না।</string>
+    <string name="hud_notification_channel_name">SMFTA Floating HUD</string>
+    <string name="hud_notification_channel_desc">Floating voice launcher overlay চালু থাকলে এই notification দেখাবে।</string>
+    <string name="hud_notification_title">SMFTA Voice HUD চালু আছে</string>
+    <string name="hud_notification_text">Orb-এ tap করলে voice listen শুরু হবে। বন্ধ করতে Stop চাপুন বা orb long-press করুন।</string>
+    <string name="hud_action_stop">বন্ধ করুন</string>
+    <string name="hud_orb_cd">SMFTA Voice ভাসমান বাটন, শুনতে tap করুন বা বন্ধ করতে চেপে ধরুন</string>
+    <string name="wake_notification_channel_name">SMFTA Offline Wake Word</string>
+    <string name="wake_notification_channel_desc">Offline "Hey SMFTA" শুনতে থাকলে দৃশ্যমান microphone notification দেখায়।</string>
+    <string name="wake_notification_title">“Hey SMFTA” অফলাইন লিসেনিং চালু</string>
+    <string name="wake_notification_text">কোনো অডিও cloud-এ যাচ্ছে না। বন্ধ করতে Stop চাপুন।</string>
+    <string name="vision_notification_channel_name">SMFTA Screen Vision</string>
+    <string name="vision_notification_channel_desc">একক screen vision সেশনের সময় দৃশ্যমান notification দেখায়।</string>
+    <string name="vision_notification_title">SMFTA Screen Vision চলছে</string>
+    <string name="vision_notification_text">একটি স্ক্রিন ফ্রেম বিশ্লেষণ করে সাথে সাথে বন্ধ হয়ে যাবে।</string>
+    <string name="tab_voice">Voice</string>
+    <string name="tab_permissions">Permissions</string>
+    <string name="tab_settings">Settings</string>
+    <string name="orb_idle">প্রস্তুত</string>
+    <string name="orb_listening">শুনছি…</string>
+    <string name="orb_thinking">ভাবছি…</string>
+    <string name="orb_speaking">বলছি…</string>
+    <string name="no_key_banner">AI chat-এর জন্য Settings-এ API key বসান। Local command এখনো চলবে।</string>
+    <string name="action_open_settings">Settings খুলুন</string>
+    <string name="action_start_listening">শুনুন</string>
+    <string name="action_stop">থামুন</string>
+    <string name="input_hint">লিখে command বা প্রশ্ন দিন…</string>
+    <string name="cd_send_message">বার্তা পাঠান</string>
+    <string name="cd_voice_orb">SMFTA Voice Orb</string>
+</resources>
