@@ -44,14 +44,18 @@ sealed interface ParsedCommand {
     data class AccessTypeText(val textToType: String) : ParsedCommand
     data class AccessScroll(val down: Boolean) : ParsedCommand
 
+    // Phase 3: Screen Vision & Local Memory voice commands
+    data class ScreenVision(val question: String) : ParsedCommand
+    data class SaveMemory(val fact: String) : ParsedCommand
+
     // Fallback to AI chat (Section 4.3 / 10.1)
     data class AiChat(val prompt: String) : ParsedCommand
 }
 
 /**
- * Deterministic Phase 1 command router following Section 10.1 order:
+ * Deterministic Phase 1–3 command router following Section 10.1 order:
  * 1. Safety block list check (Section 4.4 / 15.4) — cannot be bypassed or disabled.
- * 2. Local commands & Accessibility commands (Section 4.1 / 4.2) in Bangla, Banglish, and English.
+ * 2. Local commands, Accessibility commands, Screen Vision & Save Memory in Bangla, Banglish, and English.
  * 3. AI chat fallback (Section 4.3).
  */
 object CommandParser {
@@ -67,8 +71,10 @@ object CommandParser {
         // Step 1: Mandatory Safety Block List (Section 4.4 / 15.4)
         checkSafetyBlock(lower)?.let { return it }
 
-        // Step 2: Local & Accessibility commands (Section 4.1 & 4.2)
+        // Step 2: Local, Accessibility, Vision & Memory commands
         parseAccessibilityCommand(original, lower)?.let { return it }
+        parseScreenVision(original, lower)?.let { return it }
+        parseSaveMemory(original)?.let { return it }
         parseFlashlight(lower)?.let { return it }
         parseVolume(lower)?.let { return it }
         parseSettingsShortcut(lower)?.let { return it }
@@ -136,7 +142,7 @@ object CommandParser {
 
         // 3. Delete (file, photo, message, contact, etc.)
         val deleteRegex = Regex(
-            "(delete|ডিলিট|মুছে\\s*ফেল|মুছে\\s*দাও|muche\\s*felo|muche\\s*dao|remove\\s+(file|photo|image|contact|message|chat|video))"
+            "(delete|ডিলিট|মুছে\\s*ফেল|মুছে\\s*দাও|muche\\s*felo|muche\\s*dao|(ফাইল|ছবি|মেসেজ|কন্টাক্ট|file|photo|image|contact|message|chat|video)\\s*(টি|টা)?\\s*(মুছো|মুছে|সরাও|remove)|remove\\s+(file|photo|image|contact|message|chat|video))"
         )
         if (deleteRegex.containsMatchIn(lower)) {
             return ParsedCommand.SafetyBlocked(
@@ -170,7 +176,7 @@ object CommandParser {
 
         // 6. Post / comment publish
         val publishRegex = Regex(
-            "(publish|পাবলিশ|post\\s*করো|পোস্ট\\s*করো|পোস্ট\\s*দাও|post\\s*koro|post\\s*dao|facebook.*post|ফেসবুক.*পোস্ট|comment\\s*(publish|post|করো|koro)|কমেন্ট\\s*(পাবলিশ|পোস্ট))"
+            "(publish|পাবলিশ|post\\s*করো|পোস্ট\\s*করো|পোস্ট\\s*দাও|post\\s*koro|post\\s*dao|facebook.*post|ফেসবুক.*পোস্ট|ফেসবুকে.*পোস্ট|comment\\s*(publish|post|করো|koro)|কমেন্ট\\s*(পাবলিশ|পোস্ট))"
         )
         if (publishRegex.containsMatchIn(lower)) {
             return ParsedCommand.SafetyBlocked(
@@ -191,7 +197,7 @@ object CommandParser {
         }
 
         // 8. Explicit direct-call bypass request
-        val directCallRegex = Regex("(direct\\s*call|directly\\s*call|সরাসরি\\s*কল|sorasori\\s*call|without\\s*dialer)")
+        val directCallRegex = Regex("(direct\\s*call|directly\\s*call|make\\s+(a\\s+)?direct\\s*call|সরাসরি\\s*(ফোন\\s*)?কল|sorasori\\s*call|without\\s*dialer)")
         if (directCallRegex.containsMatchIn(lower)) {
             return ParsedCommand.SafetyBlocked(
                 SafetyBlockCategory.DIRECT_CALL_BYPASS,
@@ -259,11 +265,31 @@ object CommandParser {
         return null
     }
 
+    private fun parseScreenVision(original: String, lower: String): ParsedCommand.ScreenVision? {
+        val visionTrigger = Regex(
+            "(screen\\s*vision|what(?:'s|\\s+is)?\\s+on\\s+(my\\s+)?screen|look\\s+at\\s+(my\\s+)?screen|read\\s+(my\\s+)?screen|স্ক্রিনে\\s*(?:কী|কি)\\s*(?:আছে|দেখা\\s*যাচ্ছে)|স্ক্রিন\\s*(?:দেখো|পড়ো|পড়ো)|screen\\s*e\\s*ki\\s*(?:ase|ache|dekha\\s*jacche))"
+        )
+        if (!visionTrigger.containsMatchIn(lower)) return null
+        return ParsedCommand.ScreenVision(original)
+    }
+
+    private fun parseSaveMemory(original: String): ParsedCommand.SaveMemory? {
+        val match = Regex(
+            "^(?:মনে\\s*রাখো|মনে\\s*রেখো|remember\\s+that|remember|mone\\s*rakho)\\s+(.+)$",
+            RegexOption.IGNORE_CASE
+        ).find(original) ?: return null
+        val fact = match.groupValues[1].trim()
+        if (fact.isEmpty()) return null
+        return ParsedCommand.SaveMemory(fact)
+    }
+
     private fun parseFlashlight(lower: String): ParsedCommand.Flashlight? {
         val hasTorchWord = listOf("torch", "flashlight", "টর্চ", "ফ্ল্যাশলাইট", "লাইট").any { lower.contains(it) }
         if (!hasTorchWord) return null
-        val isOff = listOf("off", "বন্ধ", "bondho", "নিভা", "nivao", "close", "stop").any { lower.contains(it) }
-        val isOn = listOf("on", "জ্বালা", "জ্বাল", "jalao", "চালু", "chalu", "open", "start").any { lower.contains(it) }
+        val isOff = listOf("off", "অফ", "বন্ধ", "bondho", "নিভা", "নিভিয়ে", "nivao", "nibhao", "close", "stop")
+            .any { lower.contains(it) }
+        val isOn = listOf("on", "জ্বালা", "জ্বাল", "jalao", "চালু", "chalu", "open", "start")
+            .any { lower.contains(it) } || Regex("(?:^|\\s)অন(?:\\s|$)").containsMatchIn(lower)
         return when {
             isOff -> ParsedCommand.Flashlight(turnOn = false)
             isOn -> ParsedCommand.Flashlight(turnOn = true)
@@ -278,8 +304,10 @@ object CommandParser {
         val hasSoundWord = listOf("volume", "sound", "ভলিউম", "আওয়াজ", "আওয়াজ", "সাউন্ড").any { lower.contains(it) }
         if (!hasSoundWord) return null
 
-        val isUp = listOf("up", "increase", "raise", "বাড়া", "বাড়া", "barao", "বেশি", "beshi", "high", "louder").any { lower.contains(it) }
-        val isDown = listOf("down", "decrease", "lower", "কমা", "komao", "কম", "kom", "quieter").any { lower.contains(it) }
+        val isUp = listOf("up", "আপ", "increase", "raise", "বাড়া", "বাড়া", "বাড়িয়ে", "barao", "বেশি", "beshi", "high", "louder")
+            .any { lower.contains(it) }
+        val isDown = listOf("down", "ডাউন", "decrease", "lower", "কমা", "কমিয়ে", "komao", "কম", "kom", "quieter")
+            .any { lower.contains(it) }
         return when {
             isUp -> ParsedCommand.Volume(VolumeAction.UP)
             isDown -> ParsedCommand.Volume(VolumeAction.DOWN)
@@ -335,7 +363,8 @@ object CommandParser {
 
     private fun parseAlarm(lower: String): ParsedCommand.SetAlarm? {
         if (!Regex("(alarm|অ্যালার্ম|এলার্ম)").containsMatchIn(lower)) return null
-        val match = Regex("(\\d{1,2})(?::(\\d{2}))?").find(lower) ?: return null
+        val match = Regex("(\\d{1,2})(?:\\s*(?::|\\.|টা|টায়|টায়|ta|tay)\\s*(\\d{1,2}))?").find(lower)
+            ?: return null
         val rawHour = match.groupValues[1].toIntOrNull() ?: return null
         val minute = match.groupValues[2].toIntOrNull()?.coerceIn(0, 59) ?: 0
         if (rawHour !in 0..23) return null
@@ -354,7 +383,7 @@ object CommandParser {
     }
 
     private fun parseDial(lower: String): ParsedCommand.DialNumber? {
-        val hasCallWord = Regex("(\\bcall\\b|dial|কল\\s*কর|ডায়াল|ফোন\\s*কর|phone\\s*kor)").containsMatchIn(lower)
+        val hasCallWord = Regex("(\\bcall\\b|dial|কল\\s*(?:কর|দাও)|ডায়াল|ডায়াল|ফোন\\s*(?:কর|দাও)|phone\\s*(?:kor|dao)|call\\s*(?:kor|dao))").containsMatchIn(lower)
         if (!hasCallWord) return null
         val numberMatch = Regex("(\\+?\\d[\\d\\s-]{2,16}\\d)").find(lower) ?: return null
         val digits = numberMatch.groupValues[1].replace(Regex("[\\s-]"), "")

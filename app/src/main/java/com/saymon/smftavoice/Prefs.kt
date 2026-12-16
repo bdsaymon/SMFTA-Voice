@@ -283,6 +283,22 @@ class Prefs(context: Context) {
         }
     }
 
+    fun loadActionLogs(limit: Int = 30): List<String> {
+        if (!actionLogFile.exists()) return emptyList()
+        return runCatching {
+            actionLogFile.readLines(Charsets.UTF_8)
+                .filter { it.isNotBlank() }
+                .takeLast(limit)
+                .asReversed()
+        }.getOrDefault(emptyList())
+    }
+
+    fun clearActionLogs() {
+        runCatching {
+            if (actionLogFile.exists()) actionLogFile.delete()
+        }
+    }
+
     private fun getExistingAesKey(): SecretKey? {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         return keyStore.getKey(KEYSTORE_ALIAS, null) as? SecretKey

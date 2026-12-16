@@ -161,21 +161,25 @@ class ScreenVisionService : Service() {
             }
         }, mainHandler)
 
-        runCatching {
-            virtualDisplay = projection.createVirtualDisplay(
-                "SMFTA_ScreenVision",
-                width,
-                height,
-                densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader.surface,
-                null,
-                mainHandler
-            )
-        }.onFailure {
-            ScreenVisionManager.deliverCaptureFailure("VirtualDisplay তৈরি করা যায়নি।")
-            teardownAndStop()
-        }
+        // Allow system MediaProjection consent dialog fade-out animation to complete before capturing frame
+        mainHandler.postDelayed({
+            if (mediaProjection == null || captured.get()) return@postDelayed
+            runCatching {
+                virtualDisplay = projection.createVirtualDisplay(
+                    "SMFTA_ScreenVision",
+                    width,
+                    height,
+                    densityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    reader.surface,
+                    null,
+                    mainHandler
+                )
+            }.onFailure {
+                ScreenVisionManager.deliverCaptureFailure("VirtualDisplay তৈরি করা যায়নি।")
+                teardownAndStop()
+            }
+        }, 280L)
 
         // Safety timeout so foreground service never lingers
         mainHandler.postDelayed({
@@ -284,6 +288,19 @@ object ScreenVisionManager {
         val isTextOnly = KNOWN_TEXT_ONLY_MODELS.any { lower == it || lower.startsWith("$it-") }
         if (isTextOnly) {
             return "\"$trimmed\" মডেলটি শুধু text পড়ে, ছবি পড়তে পারে না। Screen Vision-এর জন্য Settings-এ vision-capable model (যেমন gemini-2.5-flash বা llama-4-scout) এবং উপযুক্ত baseUrl সেট করুন।"
+        }
+        return null
+    }
+
+    /**
+     * Validates both visionModel capability AND provider Base URL compatibility before MediaProjection consent.
+     */
+    fun validateVisionConfig(baseUrl: String, visionModel: String): String? {
+        validateVisionModel(visionModel)?.let { return it }
+        val lowerUrl = baseUrl.trim().lowercase(Locale.ROOT)
+        val lowerModel = visionModel.trim().lowercase(Locale.ROOT)
+        if (lowerUrl.contains("api.groq.com") && lowerModel.contains("gemini")) {
+            return "এখন Groq Base URL সেট আছে, কিন্তু Vision Model-এ \"$visionModel\" লেখা আছে। Screen Vision-এর জন্য Settings-এ Gemini preset বেছে নিন অথবা Groq-এর vision model (meta-llama/llama-4-scout-17b-16e-instruct) বসান।"
         }
         return null
     }

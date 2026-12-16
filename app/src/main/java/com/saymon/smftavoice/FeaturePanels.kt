@@ -262,7 +262,8 @@ internal fun WakeWordSettingsSection(
     stats: WakeWordStats,
     onDownloadModel: () -> Unit,
     onDeleteModel: () -> Unit,
-    onToggleWakeWord: (Boolean) -> Unit
+    onToggleWakeWord: (Boolean) -> Unit,
+    onMarkFalseTrigger: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = SmftaSurfaceDark),
@@ -396,8 +397,8 @@ internal fun WakeWordSettingsSection(
                 )
             }
 
-            // Runtime trigger & battery stats (Section 3.2 & 12.7)
-            if (stats.isRunning || stats.triggerCount > 0) {
+            // Runtime trigger, false-trigger rate & battery stats (Section 3.2 & 12.7)
+            if (stats.isRunning || stats.triggerCount > 0 || stats.falseTriggerCount > 0) {
                 val batteryInfo = if (stats.batteryStartPct >= 0 && stats.batteryCurrentPct >= 0) {
                     val delta = stats.batteryStartPct - stats.batteryCurrentPct
                     "Battery: ${stats.batteryStartPct}% → ${stats.batteryCurrentPct}% (ব্যয়: ${delta.coerceAtLeast(0)}%)"
@@ -407,11 +408,20 @@ internal fun WakeWordSettingsSection(
                 val durationMin = if (stats.sessionStartMs > 0L && stats.isRunning) {
                     ((System.currentTimeMillis() - stats.sessionStartMs) / 60_000L).coerceAtLeast(0L)
                 } else 0L
+                val falseRate = stats.falseTriggerRatePercent()
                 Text(
-                    text = "সেশন স্ট্যাটাস: Trigger=${stats.triggerCount} বার | সেশন=${durationMin} মি. | $batteryInfo",
+                    text = "সেশন রিপোর্ট: Trigger=${stats.triggerCount} বার | False=${stats.falseTriggerCount} ($falseRate%) | সেশন=${durationMin} মি. | $batteryInfo",
                     style = MaterialTheme.typography.labelMedium,
-                    color = SmftaMutedText
+                    color = SmftaMutedText,
+                    modifier = Modifier.testTag("wake_stats_report")
                 )
+                OutlinedButton(
+                    onClick = onMarkFalseTrigger,
+                    modifier = Modifier.testTag("wake_mark_false_trigger_button"),
+                    border = BorderStroke(1.dp, SmftaWarning.copy(alpha = 0.7f))
+                ) {
+                    Text("ভুল Trigger (+1) রিপোর্ট করুন", color = SmftaWarning)
+                }
             }
         }
     }
@@ -738,6 +748,69 @@ internal fun LicenseSettingsSection(
 
                 if (!feedback.isNullOrBlank()) {
                     Text(feedback.orEmpty(), style = MaterialTheme.typography.labelMedium, color = SmftaTerracottaSoft)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ActionLogSettingsSection(
+    logs: List<String>,
+    onRefreshLogs: () -> Unit,
+    onClearLogs: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SmftaSurfaceDark),
+        border = BorderStroke(1.dp, SmftaBorderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Action Log (সর্বশেষ ${logs.size}টি)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = SmftaTerracottaSoft
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onRefreshLogs, modifier = Modifier.testTag("action_log_refresh")) {
+                        Text("Refresh", color = SmftaTerracotta)
+                    }
+                    if (logs.isNotEmpty()) {
+                        TextButton(onClick = onClearLogs, modifier = Modifier.testTag("action_log_clear")) {
+                            Text("Clear", color = SmftaDanger)
+                        }
+                    }
+                }
+            }
+
+            if (logs.isEmpty()) {
+                Text(
+                    text = "এখনো কোনো action log জমা হয়নি। API key বা password কখনো log হয় না।",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SmftaMutedText
+                )
+            } else {
+                logs.take(15).forEach { line ->
+                    Surface(
+                        color = SmftaSurfaceElevated,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SmftaCream,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }

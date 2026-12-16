@@ -23,11 +23,18 @@ class ScreenVisionAndAgentTest {
         assertNotNull(groqTextErr)
         assertTrue(groqTextErr!!.contains("ছবি পড়তে পারে না"))
 
+        val mismatchErr = ScreenVisionManager.validateVisionConfig(
+            baseUrl = ProviderPreset.GROQ.baseUrl,
+            visionModel = "gemini-2.5-flash"
+        )
+        assertNotNull(mismatchErr)
+        assertTrue(mismatchErr!!.contains("Groq"))
+
         val blankErr = ScreenVisionManager.validateVisionModel("   ")
         assertNotNull(blankErr)
 
-        assertNull(ScreenVisionManager.validateVisionModel("gemini-2.5-flash"))
-        assertNull(ScreenVisionManager.validateVisionModel("meta-llama/llama-4-scout-17b-16e-instruct"))
+        assertNull(ScreenVisionManager.validateVisionConfig(ProviderPreset.GEMINI.baseUrl, "gemini-2.5-flash"))
+        assertNull(ScreenVisionManager.validateVisionConfig(ProviderPreset.GROQ.baseUrl, "meta-llama/llama-4-scout-17b-16e-instruct"))
     }
 
     @Test

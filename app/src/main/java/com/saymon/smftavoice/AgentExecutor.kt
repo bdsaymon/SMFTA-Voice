@@ -43,7 +43,8 @@ data class AgentStep(
     val risk: AgentRisk = AgentRisk.LOW,
     val reason: String = ""
 ) {
-    fun requiresConfirmation(): Boolean = risk == AgentRisk.MEDIUM || risk == AgentRisk.HIGH
+    fun requiresConfirmation(): Boolean =
+        risk == AgentRisk.MEDIUM || risk == AgentRisk.HIGH || action == AgentActionType.TYPE_TEXT
 
     fun summaryBn(): String = when (action) {
         AgentActionType.OPEN_APP -> "App খোলা: $target"
@@ -261,7 +262,8 @@ class AgentExecutor(
             }
 
             if (index < steps.lastIndex && stepDelayMs > 0L && !stopRequested) {
-                delay(stepDelayMs)
+                val delayMs = if (step.action == AgentActionType.OPEN_APP) maxOf(stepDelayMs, 1_500L) else stepDelayMs
+                delay(delayMs)
             }
         }
 

@@ -126,8 +126,34 @@ class CommandParserTest {
     }
 
     @Test
+    fun parsesScreenVisionAndSaveMemoryVoiceCommands() {
+        val visionBn = CommandParser.parse("স্ক্রিনে কী দেখা যাচ্ছে?")
+        val visionEn = CommandParser.parse("What is on my screen?")
+        assertTrue(visionBn is ParsedCommand.ScreenVision)
+        assertTrue(visionEn is ParsedCommand.ScreenVision)
+
+        val memBn = CommandParser.parse("মনে রাখো আমার ফোনের মডেল POCO C81 Pro")
+        val memEn = CommandParser.parse("Remember my preferred language is Bangla")
+        assertEquals(ParsedCommand.SaveMemory("আমার ফোনের মডেল POCO C81 Pro"), memBn)
+        assertEquals(ParsedCommand.SaveMemory("my preferred language is Bangla"), memEn)
+
+        // Safety block must still intercept password memory requests
+        val blockedMem = CommandParser.parse("মনে রাখো আমার password 123456")
+        assertTrue(blockedMem is ParsedCommand.SafetyBlocked)
+    }
+
+    @Test
     fun fallsBackToAiChatForGeneralQuestions() {
         val result = CommandParser.parse("বাংলাদেশের রাজধানীর নাম কী?")
         assertEquals(ParsedCommand.AiChat("বাংলাদেশের রাজধানীর নাম কী?"), result)
+    }
+
+    @Test
+    fun parsesSttVariantsForTorchAlarmVolumeAndDial() {
+        assertEquals(ParsedCommand.Flashlight(true), CommandParser.parse("টর্চ অন করো"))
+        assertEquals(ParsedCommand.Flashlight(false), CommandParser.parse("টর্চ অফ করো"))
+        assertEquals(ParsedCommand.Volume(VolumeAction.UP), CommandParser.parse("ভলিউম আপ করো"))
+        assertEquals(ParsedCommand.SetAlarm(hour24 = 7, minute = 30), CommandParser.parse("সকাল ৭টা ৩০ মিনিটে alarm দাও"))
+        assertEquals(ParsedCommand.DialNumber("01712345678"), CommandParser.parse("০১৭১২৩৪৫৬৭৮ এ কল দাও"))
     }
 }

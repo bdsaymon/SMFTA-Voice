@@ -81,4 +81,16 @@ class WakeWordTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun calculatesFalseTriggerRatePercentageAccurately() {
+        val empty = WakeWordStats(triggerCount = 0, falseTriggerCount = 0)
+        assertEquals(0, empty.falseTriggerRatePercent())
+
+        val stats = WakeWordStats(triggerCount = 10, falseTriggerCount = 2)
+        assertEquals(20, stats.falseTriggerRatePercent())
+
+        val capped = WakeWordStats(triggerCount = 2, falseTriggerCount = 5)
+        assertEquals(100, capped.falseTriggerRatePercent())
+    }
 }

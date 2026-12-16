@@ -58,4 +58,23 @@ class ExampleRobolectricTest {
         prefs.clearChatHistory()
         assertTrue(prefs.loadChatHistory().isEmpty())
     }
+
+    @Test
+    fun actionLogsRedactsSecretsAndLoadsMostRecentFirst() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = Prefs(context)
+        prefs.clearActionLogs()
+
+        prefs.appendActionLog("OPEN_APP", true, "WhatsApp খুলছি।")
+        prefs.appendActionLog("AI_CHAT", false, "Bearer gsk_secret_token_12345 failed")
+
+        val logs = prefs.loadActionLogs()
+        assertEquals(2, logs.size)
+        assertTrue(logs[0].contains("[REDACTED]"))
+        assertTrue(!logs[0].contains("gsk_secret_token_12345"))
+        assertTrue(logs[1].contains("OPEN_APP"))
+
+        prefs.clearActionLogs()
+        assertTrue(prefs.loadActionLogs().isEmpty())
+    }
 }

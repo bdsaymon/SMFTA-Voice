@@ -55,11 +55,15 @@ data class WakeWordStats(
     val isPausedForStt: Boolean = false,
     val sessionStartMs: Long = 0L,
     val triggerCount: Int = 0,
+    val falseTriggerCount: Int = 0,
     val lastTriggerMs: Long = 0L,
     val batteryStartPct: Int = -1,
     val batteryCurrentPct: Int = -1,
     val statusMessageBn: String = "বন্ধ আছে"
-)
+) {
+    fun falseTriggerRatePercent(): Int =
+        if (triggerCount <= 0) 0 else ((falseTriggerCount * 100f) / triggerCount).toInt().coerceIn(0, 100)
+}
 
 /**
  * Manages on-demand download, Zip-Slip safe extraction, verification, and deletion of the
@@ -275,14 +279,13 @@ class WakeWordService : Service(), RecognitionListener {
                 return START_NOT_STICKY
             }
             ACTION_PAUSE_FOR_STT -> {
-                speechService?.setPause(true)
+                pauseAudioCaptureKeepingModel()
                 _stats.update { it.copy(isPausedForStt = true, statusMessageBn = "Voice command-এর জন্য সাময়িক বিরতি") }
                 return START_STICKY
             }
             ACTION_RESUME_AFTER_STT -> {
-                speechService?.setPause(false)
+                resumeAudioCaptureWithLoadedModel()
                 updateBatteryStat()
-                _stats.update { it.copy(isPausedForStt = false, statusMessageBn = "অফলাইনে “Hey SMFTA” শুনছে") }
                 return START_STICKY
             }
         }
@@ -326,12 +329,51 @@ class WakeWordService : Service(), RecognitionListener {
         return START_STICKY
     }
 
+    private fun pauseAudioCaptureKeepingModel() {
+        runCatching { speechService?.stop() }
+        runCatching { speechService?.shutdown() }
+        speechService = null
+    }
+
+    private fun resumeAudioCaptureWithLoadedModel() {
+        if (speechService != null) {
+            _stats.update { it.copy(isPausedForStt = false, statusMessageBn = "অফলাইনে “Hey SMFTA” শুনছে") }
+            return
+        }
+        val loadedModel = voskModel
+        if (loadedModel == null) {
+            startVoskRecognizerAsync()
+            return
+        }
+        serviceScope.launch {
+            runCatching {
+                val recognizer = Recognizer(loadedModel, SAMPLE_RATE_HZ, buildGrammarJson())
+                val service = SpeechService(recognizer, SAMPLE_RATE_HZ)
+                speechService = service
+                service.startListening(this@WakeWordService)
+                _stats.update {
+                    it.copy(
+                        isRunning = true,
+                        isPausedForStt = false,
+                        statusMessageBn = "অফলাইনে “Hey SMFTA” শুনছে"
+                    )
+                }
+            }.onFailure { err ->
+                _stats.update {
+                    it.copy(
+                        isPausedForStt = false,
+                        statusMessageBn = "Wake Word পুনরায় চালু হয়নি: ${err.localizedMessage ?: "Mic ব্যস্ত"}"
+                    )
+                }
+            }
+        }
+    }
+
     private fun startVoskRecognizerAsync() {
         serviceScope.launch {
             runCatching {
                 val modelPath = VoskModelManager.modelDir(this@WakeWordService).absolutePath
-                val model = Model(modelPath)
-                voskModel = model
+                val model = voskModel ?: Model(modelPath).also { voskModel = it }
                 val recognizer = Recognizer(model, SAMPLE_RATE_HZ, buildGrammarJson())
                 val service = SpeechService(recognizer, SAMPLE_RATE_HZ)
                 speechService = service
@@ -383,8 +425,8 @@ class WakeWordService : Service(), RecognitionListener {
             if (now - lastTriggerTimeMs < TRIGGER_COOLDOWN_MS) return
             lastTriggerTimeMs = now
 
-            // Pause Vosk immediately so MainActivity SpeechRecognizer gets exclusive mic access
-            speechService?.setPause(true)
+            // Release Vosk AudioRecord immediately so MainActivity SpeechRecognizer gets exclusive mic access
+            pauseAudioCaptureKeepingModel()
             updateBatteryStat()
             _stats.update {
                 it.copy(
@@ -572,6 +614,20 @@ class WakeWordService : Service(), RecognitionListener {
                     Intent(context, WakeWordService::class.java).apply {
                         action = ACTION_RESUME_AFTER_STT
                     }
+                )
+            }
+        }
+
+        fun markFalseTrigger(context: Context? = null) {
+            _stats.update { current ->
+                val nextFalse = (current.falseTriggerCount + 1).coerceAtMost(maxOf(current.triggerCount, current.falseTriggerCount + 1))
+                current.copy(falseTriggerCount = nextFalse)
+            }
+            context?.let {
+                Prefs(it).appendActionLog(
+                    "WAKE_FALSE_TRIGGER",
+                    false,
+                    "User marked false trigger (false=${_stats.value.falseTriggerCount}/${_stats.value.triggerCount})"
                 )
             }
         }

@@ -12,10 +12,12 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -199,7 +201,9 @@ data class MainUiState(
     val showAccessibilityHint: Boolean = false,
     val agentModeEnabled: Boolean = false,
     val memories: List<MemoryItem> = emptyList(),
-    val licenseStatus: LicenseStatus = LicenseStatus()
+    val licenseStatus: LicenseStatus = LicenseStatus(),
+    val actionLogs: List<String> = emptyList(),
+    val pendingVisionConsentQuestion: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -221,7 +225,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             maskedApiKey = prefs.getMaskedApiKey(),
             chatMessages = prefs.loadChatHistory(),
             memories = memoryStore.loadAll(),
-            licenseStatus = licenseManager.getStatus()
+            licenseStatus = licenseManager.getStatus(),
+            actionLogs = prefs.loadActionLogs()
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -304,7 +309,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (tab == MainTab.PERMISSIONS) refreshPermissions()
         if (tab == MainTab.SETTINGS) {
             VoskModelManager.refreshState(appContext)
-            _uiState.update { it.copy(memories = memoryStore.loadAll(), licenseStatus = licenseManager.getStatus()) }
+            _uiState.update {
+                it.copy(
+                    memories = memoryStore.loadAll(),
+                    licenseStatus = licenseManager.getStatus(),
+                    actionLogs = prefs.loadActionLogs()
+                )
+            }
         }
     }
 
@@ -458,8 +469,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is ParsedCommand.AccessTypeText -> executeAccessibility("TYPE_TEXT") { it.typeText(parsed.textToType) }
             is ParsedCommand.AccessScroll -> executeAccessibility("SCROLL") { it.scroll(parsed.down) }
 
+            is ParsedCommand.ScreenVision -> {
+                val err = prepareScreenVision(parsed.question)
+                if (err == null) {
+                    _uiState.update { it.copy(pendingVisionConsentQuestion = parsed.question, orbState = OrbState.IDLE) }
+                } else {
+                    _uiState.update { it.copy(orbState = OrbState.IDLE) }
+                }
+            }
+
+            is ParsedCommand.SaveMemory -> {
+                val res = memoryStore.add(MemoryCategory.NOTE, "Voice Memory", parsed.fact)
+                val msg = if (res.isSuccess) {
+                    _uiState.update { it.copy(memories = memoryStore.loadAll()) }
+                    "মনে রেখেছি: \"${parsed.fact}\""
+                } else {
+                    res.exceptionOrNull()?.message ?: "এটি memory-তে সংরক্ষণ করা যাবে না।"
+                }
+                val role = if (res.isSuccess) ChatRole.ASSISTANT else ChatRole.SYSTEM_BLOCK
+                prefs.appendActionLog("MEMORY_VOICE_ADD", res.isSuccess, msg)
+                appendMessage(ChatMessage(role = role, text = msg))
+                _uiState.update { it.copy(orbState = OrbState.IDLE) }
+                voiceController.speak(msg, flush = true)
+            }
+
             is ParsedCommand.AiChat -> runAiChat(parsed.prompt)
         }
+    }
+
+    fun consumePendingVisionConsent() {
+        _uiState.update { it.copy(pendingVisionConsentQuestion = null) }
+    }
+
+    fun refreshActionLogs() {
+        _uiState.update { it.copy(actionLogs = prefs.loadActionLogs()) }
+    }
+
+    fun clearActionLogs() {
+        prefs.clearActionLogs()
+        _uiState.update { it.copy(actionLogs = emptyList()) }
     }
 
     // --- Phase 3: Screen Vision ---
@@ -470,7 +518,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appendMessage(ChatMessage(role = ChatRole.SYSTEM_INFO, text = AiClient.MSG_NO_KEY))
             return AiClient.MSG_NO_KEY
         }
-        val visionValidation = ScreenVisionManager.validateVisionModel(_uiState.value.settings.visionModel)
+        val settings = _uiState.value.settings
+        val visionValidation = ScreenVisionManager.validateVisionConfig(settings.baseUrl, settings.visionModel)
         if (visionValidation != null) {
             appendMessage(ChatMessage(role = ChatRole.SYSTEM_INFO, text = visionValidation))
             voiceController.speak(visionValidation, flush = true)
@@ -624,6 +673,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(settings = it.settings.copy(wakeWordEnabled = false)) }
             "Wake Word বন্ধ করা হয়েছে।"
         }
+    }
+
+    fun markWakeFalseTrigger() {
+        WakeWordService.markFalseTrigger(appContext)
+        _uiState.update { it.copy(actionLogs = prefs.loadActionLogs()) }
     }
 
     // --- Phase 3: Local Memory CRUD ---
@@ -853,6 +907,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 class MainActivity : ComponentActivity() {
 
     private var pendingAutoListen = mutableStateOf(false)
+    private var pendingFromWakeWord = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -866,9 +921,13 @@ class MainActivity : ComponentActivity() {
             SmftaVoiceTheme {
                 val vm: MainViewModel = viewModel()
                 val autoListen by pendingAutoListen
+                val fromWake by pendingFromWakeWord
                 LaunchedEffect(autoListen) {
                     if (autoListen) {
+                        val shouldDelay = fromWake
                         pendingAutoListen.value = false
+                        pendingFromWakeWord.value = false
+                        if (shouldDelay) delay(180L)
                         vm.startListening()
                     }
                 }
@@ -885,7 +944,10 @@ class MainActivity : ComponentActivity() {
 
     private fun checkAutoListenIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(FloatingHudService.EXTRA_AUTO_LISTEN, false) == true) {
+            pendingFromWakeWord.value =
+                intent.getBooleanExtra(WakeWordService.EXTRA_TRIGGERED_BY_WAKE_WORD, false)
             intent.removeExtra(FloatingHudService.EXTRA_AUTO_LISTEN)
+            intent.removeExtra(WakeWordService.EXTRA_TRIGGERED_BY_WAKE_WORD)
             pendingAutoListen.value = true
         }
     }
@@ -937,6 +999,17 @@ private fun SmftaVoiceRoot(viewModel: MainViewModel) {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         viewModel.onScreenVisionConsentResult(result.resultCode, result.data)
+    }
+
+    LaunchedEffect(state.pendingVisionConsentQuestion) {
+        if (state.pendingVisionConsentQuestion != null) {
+            viewModel.consumePendingVisionConsent()
+            visionConsentLauncher.launch(ScreenVisionManager.createConsentIntent(context))
+        }
+    }
+
+    BackHandler(enabled = state.activeTab != MainTab.VOICE) {
+        viewModel.selectTab(MainTab.VOICE)
     }
 
     BoxWithConstraints(
@@ -1113,6 +1186,10 @@ private fun SmftaVoiceRoot(viewModel: MainViewModel) {
                                     val msg = viewModel.toggleWakeWord(enable)
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 },
+                                onMarkWakeFalseTrigger = {
+                                    viewModel.markWakeFalseTrigger()
+                                    scope.launch { snackbarHostState.showSnackbar("False trigger রিপোর্ট যোগ হয়েছে।") }
+                                },
                                 onAddMemory = { cat, k, v -> viewModel.addMemory(cat, k, v) },
                                 onUpdateMemory = { id, cat, k, v -> viewModel.updateMemory(id, cat, k, v) },
                                 onDeleteMemory = { id ->
@@ -1122,6 +1199,8 @@ private fun SmftaVoiceRoot(viewModel: MainViewModel) {
                                 onSelectLicenseMode = { viewModel.setLicenseMode(it) },
                                 onActivateLicenseKey = { viewModel.activateLicenseKey(it) },
                                 onDeactivateLicenseKey = { viewModel.deactivateLicenseKey() },
+                                onRefreshLogs = { viewModel.refreshActionLogs() },
+                                onClearLogs = { viewModel.clearActionLogs() },
                                 onClearHistory = {
                                     viewModel.clearChatHistory()
                                     scope.launch { snackbarHostState.showSnackbar("Chat history মুছে ফেলা হয়েছে।") }
@@ -1928,12 +2007,15 @@ private fun SettingsScreen(
     onDownloadWakeModel: () -> Unit,
     onDeleteWakeModel: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
+    onMarkWakeFalseTrigger: () -> Unit,
     onAddMemory: (MemoryCategory, String, String) -> String?,
     onUpdateMemory: (String, MemoryCategory, String, String) -> String?,
     onDeleteMemory: (String) -> Unit,
     onSelectLicenseMode: (LicenseMode) -> Unit,
     onActivateLicenseKey: (String) -> String?,
     onDeactivateLicenseKey: () -> Unit,
+    onRefreshLogs: () -> Unit,
+    onClearLogs: () -> Unit,
     onClearHistory: () -> Unit,
     onExportHistory: () -> String
 ) {
@@ -2037,6 +2119,28 @@ private fun SettingsScreen(
                 label = "Vision Model (Screen Vision — যেমন gemini-2.5-flash)",
                 testTag = "settings_vision_model"
             )
+            if (baseUrl.contains("api.groq.com", ignoreCase = true) &&
+                visionModel.contains("gemini", ignoreCase = true)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Groq server-এ Gemini model চলে না। Vision-এর জন্য নিচের model বসান বা Gemini preset নিন:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SmftaWarning,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { visionModel = "meta-llama/llama-4-scout-17b-16e-instruct" },
+                        modifier = Modifier.testTag("use_groq_vision_model_button")
+                    ) {
+                        Text("llama-4-scout", color = SmftaTerracotta)
+                    }
+                }
+            }
 
             HorizontalDivider(color = SmftaBorderSubtle)
 
@@ -2186,7 +2290,8 @@ private fun SettingsScreen(
             stats = wakeStats,
             onDownloadModel = onDownloadWakeModel,
             onDeleteModel = onDeleteWakeModel,
-            onToggleWakeWord = onToggleWakeWord
+            onToggleWakeWord = onToggleWakeWord,
+            onMarkFalseTrigger = onMarkWakeFalseTrigger
         )
 
         // Phase 1: Floating HUD Control
@@ -2236,6 +2341,13 @@ private fun SettingsScreen(
             onDeactivateKey = onDeactivateLicenseKey
         )
 
+        // Section 10.3: Action Log Viewer
+        ActionLogSettingsSection(
+            logs = state.actionLogs,
+            onRefreshLogs = onRefreshLogs,
+            onClearLogs = onClearLogs
+        )
+
         // Chat History Clear & Export
         SettingsSectionCard(title = "Chat History") {
             Text(
@@ -2273,15 +2385,28 @@ private fun SettingsScreen(
             }
         }
 
-        // Honest App Version & Full Scope Status Card
+        // Honest App Version & Full Runtime Status Card (Section 13.1 & 13.2)
         SettingsSectionCard(title = "App তথ্য (Honest Status)") {
+            val wakeStatusLabel = when (wakeModelState) {
+                is WakeModelDownloadState.Ready -> "প্রস্তুত (${if (wakeStats.isRunning) "চালু" else "বন্ধ"})"
+                is WakeModelDownloadState.Downloading -> "ডাউনলোড হচ্ছে"
+                WakeModelDownloadState.Extracting -> "Extract হচ্ছে"
+                is WakeModelDownloadState.Error -> "ত্রুটি"
+                WakeModelDownloadState.NotDownloaded -> "মডেল ডাউনলোড করা হয়নি"
+            }
             Text(
                 text = "App: SMFTA Voice (${BuildConfig.VERSION_NAME})\n" +
                     "Package: ${BuildConfig.APPLICATION_ID}\n" +
-                    "Phases: 1 (Voice/Local/HUD/Accessibility) + 2 (Vosk Wake Word) + 3 (Screen Vision/Local Memory/Multi-Step Agent) + 4 (Licensing/Release CI)\n" +
+                    "Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})\n" +
+                    "Keystore API Key: ${if (state.hasApiKey) "Encrypted সংরক্ষিত" else "সেট করা হয়নি"}\n" +
+                    "Accessibility Control: ${if (state.permissions.accessibilityEnabled) "চালু" else "বন্ধ"}\n" +
+                    "Offline Wake Word: $wakeStatusLabel\n" +
+                    "License Mode: ${state.licenseStatus.mode.labelBn}\n" +
+                    "Scope: Phases 1–4 implemented & unit-tested; device-এ যাচাই ফোনে চালালে সম্পূর্ণ হবে।\n" +
                     "Note: API key শুধু এই ফোনের Keystore-এ encrypted থাকে; app uninstall করলে key মুছে যাবে।",
                 style = MaterialTheme.typography.bodyMedium,
-                color = SmftaMutedText
+                color = SmftaMutedText,
+                modifier = Modifier.testTag("honest_status_summary")
             )
         }
 

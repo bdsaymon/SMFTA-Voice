@@ -180,7 +180,7 @@ class AiClient {
         if (apiKey.isBlank()) return@withContext AiStreamResult.Error(MSG_NO_KEY)
 
         val visionModel = settings.visionModel.trim()
-        val visionCheck = ScreenVisionManager.validateVisionModel(visionModel)
+        val visionCheck = ScreenVisionManager.validateVisionConfig(settings.baseUrl, visionModel)
         if (visionCheck != null) {
             return@withContext AiStreamResult.Error(visionCheck)
         }
